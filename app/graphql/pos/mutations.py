@@ -35,17 +35,27 @@ from app.graphql.pos.types import (
     SaleType,
     UpdateProductInput,
 )
-from app.models.notificationModel import EVENT_RENEWAL_CONFIRMATION
+from app.models.notificationModel import EVENT_NEW_REGISTRATION, EVENT_RENEWAL_CONFIRMATION
 from app.services.notification_service import dispatch_event_in_background
 from app.crud.memberships.overlaps import OverlapAuthorizationError
 
 logger = logging.getLogger(__name__)
 
 
-def _schedule_sale_renewal_confirmations(sale) -> None:
-    """Schedule POS renewal notifications only after ``create_sale`` has committed."""
+# Notification sent after the ticket commits, per membership line type. The alta
+# used to go through createMemberEnrollment, which sends the welcome message; now
+# that the desktop app charges altas here, the POS must send it too.
+_SALE_MEMBERSHIP_EVENTS = {
+    "membership_renewal": EVENT_RENEWAL_CONFIRMATION,
+    "membership_new": EVENT_NEW_REGISTRATION,
+}
+
+
+def _schedule_sale_membership_notifications(sale) -> None:
+    """Schedule POS membership notifications only after ``create_sale`` has committed."""
     for item in getattr(sale, "line_items", None) or []:
-        if getattr(item, "line_type", None) != "membership_renewal":
+        event_type = _SALE_MEMBERSHIP_EVENTS.get(getattr(item, "line_type", None))
+        if event_type is None:
             continue
 
         subscription_id = getattr(item, "subscription_id", None)
@@ -53,8 +63,9 @@ def _schedule_sale_renewal_confirmations(sale) -> None:
         person_id = item_meta.get("person_id") or getattr(sale, "person_id", None)
         if subscription_id is None or person_id is None:
             logger.warning(
-                "Could not schedule POS renewal confirmation: missing person/subscription "
+                "Could not schedule POS %s notification: missing person/subscription "
                 "(sale=%s, person=%s, subscription=%s)",
+                event_type,
                 getattr(sale, "id", None),
                 person_id,
                 subscription_id,
@@ -64,15 +75,16 @@ def _schedule_sale_renewal_confirmations(sale) -> None:
         try:
             asyncio.create_task(
                 dispatch_event_in_background(
-                    EVENT_RENEWAL_CONFIRMATION,
+                    event_type,
                     person_id=person_id,
                     subscription_id=subscription_id,
                 )
             )
         except Exception:  # noqa: BLE001 - a notification must never invalidate the sale
             logger.warning(
-                "Could not schedule POS renewal confirmation "
+                "Could not schedule POS %s notification "
                 "(sale=%s, person=%s, subscription=%s)",
+                event_type,
                 getattr(sale, "id", None),
                 person_id,
                 subscription_id,
@@ -201,7 +213,7 @@ class PosMutation:
                 note=input.note,
                 admin_password=getattr(input, "admin_password", None),
             )
-            _schedule_sale_renewal_confirmations(sale)
+            _schedule_sale_membership_notifications(sale)
             return SaleResponse(
                 success=True,
                 sale=SaleType.from_model(sale),
