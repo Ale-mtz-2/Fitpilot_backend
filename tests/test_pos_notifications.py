@@ -4,7 +4,7 @@ import pytest
 
 from app.graphql.pos import mutations as pos_mutations
 from app.graphql.pos.mutations import PosMutation
-from app.models.notificationModel import EVENT_RENEWAL_CONFIRMATION
+from app.models.notificationModel import EVENT_NEW_REGISTRATION, EVENT_RENEWAL_CONFIRMATION
 
 
 class _FakeDb:
@@ -124,7 +124,7 @@ def test_pos_renewal_notification_falls_back_to_sale_person(monkeypatch):
         lambda awaitable: scheduled.append(awaitable),
     )
 
-    pos_mutations._schedule_sale_renewal_confirmations(sale)
+    pos_mutations._schedule_sale_membership_notifications(sale)
 
     assert scheduled == [
         (
@@ -175,3 +175,26 @@ async def test_pos_notification_scheduling_failure_does_not_fail_sale(monkeypatc
     result = await PosMutation().create_sale(info, input_data)
 
     assert result.success is True
+
+
+def test_pos_alta_sends_the_welcome_message_like_create_member_enrollment(monkeypatch):
+    """Altas are charged with createSale now, so the welcome must come from the POS."""
+    scheduled = []
+    sale = _sale(
+        SimpleNamespace(line_type="membership_new", subscription_id=904, meta={"person_id": 55}),
+        SimpleNamespace(line_type="membership_renewal", subscription_id=905, meta={"person_id": 42}),
+        SimpleNamespace(line_type="product", subscription_id=None, meta=None),
+    )
+    monkeypatch.setattr(
+        pos_mutations,
+        "dispatch_event_in_background",
+        lambda event_type, **kwargs: (event_type, kwargs),
+    )
+    monkeypatch.setattr(pos_mutations.asyncio, "create_task", scheduled.append)
+
+    pos_mutations._schedule_sale_membership_notifications(sale)
+
+    assert scheduled == [
+        (EVENT_NEW_REGISTRATION, {"person_id": 55, "subscription_id": 904}),
+        (EVENT_RENEWAL_CONFIRMATION, {"person_id": 42, "subscription_id": 905}),
+    ]

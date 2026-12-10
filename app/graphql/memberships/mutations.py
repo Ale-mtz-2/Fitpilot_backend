@@ -8,6 +8,7 @@ import strawberry
 from sqlalchemy.ext.asyncio import AsyncSession
 from strawberry.types import Info
 
+from app.core.payment_methods import is_cash
 from app.models.notificationModel import (
     EVENT_NEW_REGISTRATION,
     EVENT_RENEWAL_CONFIRMATION,
@@ -43,6 +44,22 @@ from app.graphql.memberships.types import (
 )
 from app.graphql.members.types import Member
 from app.graphql.auth.permissions import IsAuthenticated, require_capability
+
+
+# The corte de caja only counts cash recorded as POS sale tenders (sale_payments
+# tied to the open cash session). A cash alta through createMemberEnrollment only
+# writes app.payments, so the drawer ends up with money the corte never expects —
+# even when the caja is open. The desktop app now charges altas with createSale;
+# this stops an outdated client from recording cash outside the caja.
+CASH_ENROLLMENT_REQUIRES_POS = (
+    "No se registró el alta: los cobros en efectivo se hacen desde «Cobrar» "
+    "para que entren a la caja y al corte. Actualiza la aplicación."
+)
+
+
+def _is_completed_cash_enrollment(payment_method, payment_status) -> bool:
+    """True for an alta that would put cash in the drawer without a POS sale."""
+    return is_cash(payment_method) and (payment_status or "COMPLETED").strip().upper() == "COMPLETED"
 
 
 def _classify_renewal_error(error_text: str) -> tuple[str, str]:
@@ -267,6 +284,11 @@ class MembershipMutation:
         error = await require_capability(info, MANAGE_SUBSCRIPTIONS)
         if error:
             return MemberEnrollmentResponse(member=None, subscription=None, payment=None, message=error)
+
+        if _is_completed_cash_enrollment(input.payment_method, input.payment_status):
+            return MemberEnrollmentResponse(
+                member=None, subscription=None, payment=None, message=CASH_ENROLLMENT_REQUIRES_POS,
+            )
 
         try:
             created_by = getattr(info.context, 'account_id', None)

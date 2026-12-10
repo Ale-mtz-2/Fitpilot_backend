@@ -182,7 +182,7 @@ async def test_pos_rolls_back_before_admin_prompt_and_records_approval_on_retry(
     async def permitted(*_):
         return None
     monkeypatch.setattr(mutations, "require_capability", permitted)
-    monkeypatch.setattr(mutations, "_schedule_sale_renewal_confirmations", lambda sale: None)
+    monkeypatch.setattr(mutations, "_schedule_sale_membership_notifications", lambda sale: None)
     info = SimpleNamespace(context=SimpleNamespace(db=db, account_id=admin_id))
     data = CreateSaleInput(person_id=member_id, line_items=[SaleLineInputType(
         line_type="membership_renewal", plan_id=plan_id, member_id=member_id,
